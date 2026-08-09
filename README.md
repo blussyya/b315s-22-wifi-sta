@@ -136,13 +136,42 @@ See `patches/` — the stubs are disabled for this target.
 - [x] Verify 342/342 required kernel symbols present
 - [x] Extract b43 firmware (117 blobs, N-PHY + MIMO microcode)
 - [x] **Load the entire stack on the stock kernel**
-- [ ] Hand the PCI device from `wl` to `bcma`/`b43` and bring up `wlan0`
+- [x] Unbind `wl` from the PCI device without crashing (sysfs unbind)
+- [ ] Bind `bcma`/`b43` to the chip and bring up `wlan0`  ← **current blocker**
 - [ ] Associate to an upstream AP and bridge to LAN
 
-The remaining step is unbinding the proprietary `wl` driver from PCI `0000:01:00.0` and
-binding `bcma-pci-bridge` instead, so `b43` can attach. `wl` and `b43` cannot both own the
-device, and `rmmod wl` is known to panic this kernel — so the handover must be done via
-sysfs unbind/bind or at boot, not by unloading the module.
+### Handover attempt: what happened
+
+`wl` and `b43` cannot both own PCI `0000:01:00.0`, so the device has to be handed over.
+Three approaches, in increasing order of what we learned:
+
+| Approach | Result |
+|---|---|
+| `rmmod wl` | **Kernel panic.** Takes the whole network stack down, not just WiFi. Never do this. |
+| `echo 0000:01:00.0 > /sys/bus/pci/drivers/wl/unbind` | **Clean.** Returns 0, device stays fully responsive, `wl` releases the device. |
+| `echo 0000:01:00.0 > /sys/bus/pci/drivers/bcma-pci-bridge/bind` | **Kernel panic** during `bcma` probe. |
+
+So unbinding is safe; it's `bcma`'s probe of a chip **previously initialised by `wl`** that
+dies. `bcma` starts by scanning the chip's ChipCommon core over PCI, and it is almost
+certainly hitting register/power state that `wl` left behind — `wl`'s `.remove` releases
+the *driver* binding but does not return the silicon to a power-on state.
+
+The device's hardware watchdog (`/sbin/watchdogd 60 1740`) rebooted it automatically after
+roughly 6 minutes, coming back on the stock driver with WiFi working. Nothing was
+persisted, so a crash here is self-healing — but it does cost several minutes of downtime.
+
+### Next step
+
+Give `bcma` a **pristine, power-on chip** by preventing `wl` from ever touching it, rather
+than taking it away afterwards. That means editing the boot-time WiFi bring-up
+(`/system/bin/bcm43217/exe/wifi_poweron_43217.sh`) to load the b43 stack *instead of*
+`bcm43217.ko`.
+
+This is deliberately **not** done here, because a panic inside `b43`'s probe at boot would
+happen before telnet is up — a crash loop that a power cycle cannot fix, requiring
+emergency USB reflash to recover. It should be attempted with physical access to the
+device, and with a try-then-fallback wrapper (see `../apply_all_mods/`) that reverts to the
+stock driver if the b43 path fails.
 
 ## Repo layout
 
