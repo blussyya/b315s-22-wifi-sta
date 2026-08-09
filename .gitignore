@@ -1,0 +1,7 @@
+build/
+out/
+*.ko
+*.tar.xz
+*.tar.bz2
+*.tar.gz
+__pycache__/
