@@ -1,0 +1,36 @@
+#!/system/bin/busybox sh
+
+
+echo "ready to load ko..........."
+#根据产品型号获取wifi RF nv配置
+PRODUCTNAME=$(cat /proc/productname)
+if [ -e /system/bin/bcm43217/nv/"$PRODUCTNAME"_43217pa.nvm ]
+then
+        NVM_PATH=/system/bin/bcm43217/nv/"$PRODUCTNAME"_43217pa.nvm
+else
+        NVM_PATH=/system/bin/bcm43217/nv/43217epa.nvm
+fi
+echo "product $PRODUCTNAME nvram is $NVM_PATH"
+
+/system/bin/insmod /system/bin/bcm43217/driver/bcm43217.ko nvram_path=$NVM_PATH
+/system/bin/bcm43217/exe/wl msglevel 0
+/system/bin/bcm43217/exe/wl phymsglevel 0
+
+cp -rf /system/bin/bcm43217/nv/bcm43217_nvm.txt /var/nvram/
+
+#规避在wifi不使能的情况下ctf加速无法激活
+/app/bin/wlconf wl0 up /var/nvram/bcm43217_nvm.txt >/dev/null 2>&1
+
+/app/bin/eapd -c /var/nvram/bcm43217_nvm.txt >/dev/null 2>&1
+
+/app/bin/wlconf wl0 start /var/nvram/bcm43217_nvm.txt >/dev/null 2>&1
+
+busybox ifconfig wl0 up >/dev/null 2>&1
+
+/app/bin/wlconf wl0 down /var/nvram/bcm43217_nvm.txt >/dev/null 2>&1
+
+busybox ifconfig wl0 down >/dev/null 2>&1
+
+busybox killall -9 eapd >/dev/null 2>&1
+
+exit 0
